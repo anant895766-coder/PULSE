@@ -1,0 +1,1 @@
+{"name":"pulse-events","main":"worker/index.js","compatibility_date":"2025-06-01","d1_databases":[{"binding":"DB","database_name":"pulse","database_id":"REPLACE_WITH_D1_ID"}]}

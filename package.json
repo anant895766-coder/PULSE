@@ -1,0 +1,7 @@
+{
+  "name":"pulse-event-explorer",
+  "private":true,
+  "type":"module",
+  "engines":{"node":"24.x"},
+  "scripts":{"start":"node launch.cjs","test":"node launch.cjs test","build":"node build.mjs"}
+}

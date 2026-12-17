@@ -1,0 +1,9 @@
+dist/
+site.tar.gz
+events.sqlite*
+
+node_modules/
+.vercel/
+.env*
+.DS_Store
+public/index.html
