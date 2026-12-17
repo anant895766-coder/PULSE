@@ -6,4 +6,5 @@ node_modules/
 .vercel/
 .env*
 .DS_Store
+cookies.txt
 public/index.html

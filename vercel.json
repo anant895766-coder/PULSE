@@ -2,5 +2,5 @@
   "buildCommand":"npm run build",
   "outputDirectory":"public",
   "functions":{"api/events-rpc.mjs":{"includeFiles":"drizzle/0000_events.sql"},"api/router.mjs":{"includeFiles":"drizzle/0000_events.sql"}},
-  "rewrites":[{"source":"/api/auth/:path*","destination":"/api/router?path=/api/auth/:path*"},{"source":"/api/conversations/:id","destination":"/api/router?path=/api/conversations/:id"},{"source":"/api/conversations","destination":"/api/router?path=/api/conversations"},{"source":"/mcp","destination":"/api/events-rpc"}]
+  "rewrites":[{"source":"/api/auth/:path*","destination":"/api/router?path=/api/auth/:path*"},{"source":"/mcp","destination":"/api/events-rpc"}]
 }

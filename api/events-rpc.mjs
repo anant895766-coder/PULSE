@@ -9,8 +9,8 @@ export async function routeHandler(req,res,path='/api/events-rpc'){
  const request=new Request(new URL(path,origin),{
  method:req.method,headers:req.headers,body:req.method==='POST'?raw:undefined
  })
- db??=database()
- const result=await app.fetch(request,{DB:db,DATABASE_URL:process.env.DATABASE_URL,JWT_SECRET:process.env.JWT_SECRET,NODE_ENV:process.env.NODE_ENV,LLM_KEY:process.env.LLM_KEY,LLM_MODEL:process.env.LLM_MODEL,LLM_URL:process.env.LLM_URL})
+ if(path==='/api/events-rpc')db??=database()
+ const result=await app.fetch(request,{DB:db,NODE_ENV:process.env.NODE_ENV,LLM_KEY:process.env.LLM_KEY,LLM_MODEL:process.env.LLM_MODEL,LLM_URL:process.env.LLM_URL})
  res.statusCode=result.status
  result.headers.forEach((v,k)=>res.setHeader(k,v))
  res.setHeader('Cache-Control','no-store')
