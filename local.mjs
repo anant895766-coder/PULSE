@@ -1,8 +1,10 @@
 import {pathToFileURL} from 'node:url'
+import dotenv from 'dotenv'
 import {DatabaseSync} from 'node:sqlite'
 import {readFileSync} from 'node:fs'
 import {createServer} from 'node:http'
 import app from './worker/index.js'
+dotenv.config({path:'.env.local'})
 export function database(path=':memory:'){
  const db=new DatabaseSync(path)
  if(!db.prepare("select 1 from sqlite_master where name='events'").get())db.exec(readFileSync(new URL('./drizzle/0000_events.sql',import.meta.url),'utf8'))

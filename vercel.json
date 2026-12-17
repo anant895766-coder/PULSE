@@ -1,6 +1,6 @@
 {
   "buildCommand":"npm run build",
   "outputDirectory":"public",
-  "functions":{"api/events-rpc.mjs":{"includeFiles":"drizzle/0000_events.sql"}},
+  "functions":{"api/events-rpc.mjs":{"includeFiles":"drizzle/0000_events.sql"},"api/[...route].mjs":{"includeFiles":"drizzle/0000_events.sql"}},
   "rewrites":[{"source":"/mcp","destination":"/api/events-rpc"}]
 }

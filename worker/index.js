@@ -1,3 +1,5 @@
+import { authenticate, authRoute, conversationsRoute, dbFor } from '../lib/auth.mjs'
+
 // Deterministic synthetic event stream. The two inserts run in one transaction.
 const seed = `INSERT OR IGNORE INTO events
 WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<3200),
@@ -114,31 +116,68 @@ async function rpc(msg,env){
 }
 export default {async fetch(req,env){
  const url=new URL(req.url)
+ if(url.pathname.startsWith('/api/auth/')){
+  if(req.method==='POST'){
+   const body=await req.text()
+   if(body.length>5000)return Response.json({error:'Request too large'},{status:413})
+   req=new Request(req.url,{method:req.method,headers:req.headers,body})
+  }
+  return authRoute(req,env,url.pathname)
+ }
+ if(url.pathname==='/api/conversations'||url.pathname.startsWith('/api/conversations/')){
+  if(req.method==='POST'&&req.headers.get('origin')!==url.origin)return Response.json({error:'Request rejected'},{status:403})
+  const userId=await authenticate(req,env)
+  if(!userId)return Response.json({error:'Unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}})
+  return conversationsRoute(req,env,url.pathname,userId)
+ }
  if(url.pathname==='/'&&req.method==='GET')return new Response(page.replace('<!--model-->',env.LLM_KEY?'<label><input id="model" type="checkbox"> AI explanation</label>':''),{headers:{'Content-Type':'text/html;charset=utf-8','Cache-Control':'no-store'}})
  if(!['/','/api/events-rpc','/mcp'].includes(url.pathname))return Response.json({error:{message:'Unknown route'}},{status:404})
  if(req.method!=='POST')return new Response(null,{status:405,headers:{Allow:'POST'}})
  if(req.headers.has('Origin')&&req.headers.get('Origin')!==url.origin)return new Response(null,{status:403})
+ const userId=await authenticate(req,env)
+ if(!userId)return Response.json({error:'Unauthorized'},{status:401,headers:{'Cache-Control':'no-store'}})
  if(!req.headers.get('content-type')?.includes('application/json'))return new Response(null,{status:415})
  const body=await req.text()
  if(body.length>5000)return new Response(null,{status:413})
  let msg
  try{msg=JSON.parse(body)}catch{return Response.json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Parse error'}})}
- try{const reply=await rpc(msg,env);return reply?Response.json(reply):new Response(null,{status:202})}
+ try{
+ const reply=await rpc(msg,env)
+ if(reply?.result?.structuredContent&&msg?.method==='tools/call'){
+  const sql=dbFor(env), supplied=req.headers.get('x-conversation-id')
+  let ids=supplied&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(supplied)?await sql`SELECT id FROM conversations WHERE id=${supplied} AND user_id=${userId} LIMIT 1`:[]
+  if(!ids.length)ids=await sql`INSERT INTO conversations(user_id) VALUES(${userId}) RETURNING id`
+  const conversationId=ids[0].id, data=reply.result.structuredContent
+  await sql`INSERT INTO messages(conversation_id,role,content) VALUES(${conversationId},'user',${msg.params.arguments.question}),(${conversationId},'assistant',${data.answer})`
+  data.conversationId=conversationId
+ }
+ return reply?Response.json(reply):new Response(null,{status:202})
+ }
  catch(e){console.error(e.message);return Response.json({id:msg?.id??null,jsonrpc:'2.0',error:{code:-32603,message:'Database unavailable. Retry the question.'}})}
 }}
 const page=`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pulse | Event explorer</title>
 <style>
 *{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#1a2135;font:15px system-ui}header,nav,.row,form,.line{display:flex;align-items:center;gap:12px}header{background:white;border-bottom:1px solid #e3e6ed;padding:17px 5%;font-size:21px;letter-spacing:-1px}svg{background:#5745df;border-radius:10px}small,footer{color:#656e82;font-size:12px;letter-spacing:0}header small{margin-left:auto}main{max-width:960px;margin:auto;padding:36px 20px 150px}h1{letter-spacing:-1.6px;font-size:34px;margin:5px 0}p{line-height:1.6;margin:10px 0 20px}nav{flex-wrap:wrap;gap:8px;margin:22px 0}button,input{font:inherit}button{border:1px solid #dcdfea;background:white;border-radius:22px;padding:9px 14px;cursor:pointer;color:#383e59;font-size:13px}button:hover{border-color:#6652de;color:#5745df}article{background:white;border:1px solid #e2e5ec;border-radius:18px;padding:24px;box-shadow:0 4px 12px #17214a05}section{margin:26px 0}.ask{width:fit-content;margin:0 0 14px auto;background:#e9e6ff;padding:12px 18px;border-radius:16px 16px 3px 16px;color:#342a85}.line{justify-content:space-between;color:#5745df;font-weight:600}.row{margin:13px 0;font-size:13px}.row span{width:25%;overflow-wrap:anywhere}.row b{min-width:76px;text-align:right}.track{flex:1;background:#f2f2fa;border-radius:6px}.bar{height:20px;background:#6857e6;border-radius:5px}.flow{display:flex;align-items:center;overflow:auto;gap:8px;padding:10px 0;color:#7769d3}.step{flex:1;text-align:center;min-width:106px;background:#f3f2ff;color:#4436a7;padding:14px 8px;border-radius:12px;font-size:13px}.step b{display:block;font-size:20px;margin-top:6px}footer{margin-top:20px;border-top:1px solid #eee;padding-top:14px}.dock{position:fixed;bottom:0;left:0;width:100%;padding:15px;background:linear-gradient(transparent,#f6f7fa 30%)}form{max-width:920px;margin:auto;padding:10px 12px 10px 20px;border-radius:18px;background:white;border:1px solid #ccc8ee;box-shadow:0 8px 35px #24205812}#q{min-width:0;flex:1;border:0;outline:none;padding:8px 0}form:focus-within{border-color:#5745df}form button{background:#5745df;color:white;border-radius:12px;padding:12px 18px}form button:hover{color:white;background:#4936ca}label{font-size:12px}.event{border-top:1px solid #eee;padding:12px 0;line-height:1.8}.event button{color:#5440cb;margin-right:10px}details{margin-top:16px;font-size:13px}summary{cursor:pointer}pre{max-height:260px;overflow:auto} @media(max-width:600px){article{padding:15px}.flow{flex-direction:column}.step{width:100%}.arrow{transform:rotate(90deg)}header small{font-size:11px}main{padding-top:20px}.line{flex-wrap:wrap}}
+ #auth{max-width:440px;margin:10vh auto;padding:26px;background:white;border:1px solid #e2e5ec;border-radius:18px}#auth form{display:grid;gap:12px;padding:0;border:0;box-shadow:none}#auth input{width:100%;border:1px solid #dcdfea;border-radius:10px;padding:12px}#auth button{background:#5745df;color:white;border-radius:10px}#auth p{color:#a22}#app{display:none}#history{max-width:230px}
 </style>
-<header><svg width="35" height="35" viewBox="0 0 36 36"><path d="M5 19H11L15 9L20 27L24 16L27 19H31" stroke="white" stroke-width="2.6" fill="none" stroke-linejoin="round"/></svg><strong>Pulse</strong><small>November 2026 &nbsp; / &nbsp; Synthetic commerce data</small></header>
-<main><small>EVENT EXPLORER &nbsp; / &nbsp; MCP</small><h1>Ask your event data</h1><small>Explore checkout sessions, find failures and measure latency. Each question runs independently.</small><nav></nav><div id="log" aria-live="polite"></div></main>
-<div class="dock"><form><!--model--><input id="q" required maxlength="400" autocomplete="off" placeholder="Ask about events or enter an event key…" aria-label="Question"><button>Ask ↑</button></form></div>
+<header><svg width="35" height="35" viewBox="0 0 36 36"><path d="M5 19H11L15 9L20 27L24 16L27 19H31" stroke="white" stroke-width="2.6" fill="none" stroke-linejoin="round"/></svg><strong>Pulse</strong><small id="account">November 2026 &nbsp; / &nbsp; Synthetic commerce data</small><button id="logout" hidden>Log out</button></header>
+<main id="auth"><small>YOUR PULSE ACCOUNT</small><h1 id="authTitle">Sign in</h1><p>Sign in to explore event data and keep your conversation history.</p><form id="authForm"><input id="name" autocomplete="name" placeholder="Name" hidden><input id="email" type="email" required autocomplete="email" placeholder="Email"><input id="password" type="password" required minlength="12" autocomplete="current-password" placeholder="Password"><button id="authSubmit">Sign in</button></form><p id="authError" role="alert"></p><button id="authToggle" type="button">Create an account</button></main>
+<div id="app"><main><small>EVENT EXPLORER &nbsp; / &nbsp; MCP</small><h1>Ask your event data</h1><small>Explore checkout sessions, find failures and measure latency.</small><nav><select id="history" aria-label="Conversation history"><option value="">New conversation</option></select></nav><div id="log" aria-live="polite"></div></main>
+<div class="dock"><form><!--model--><input id="q" required maxlength="400" autocomplete="off" placeholder="Ask about events or enter an event key…" aria-label="Question"><button>Ask ↑</button></form></div></div>
 <script>
 const $=s=>document.querySelector(s)
 function el(parent,tag,txt='',cls=''){let n=document.createElement(tag);n.textContent=txt;n.className=cls;parent.append(n);return n}
-let seq=0, endpoint='/api/events-rpc'
+let seq=0, endpoint='/api/events-rpc', conversationId=null, signup=false
+async function api(path,opts={}){let r=await fetch(path,{credentials:'same-origin',...opts,headers:{'Content-Type':'application/json',...(opts.headers||{})}});let d;try{d=await r.json()}catch{d={}}if(!r.ok)throw Error(d.error||'Request failed.');return d}
+function showApp(user){$('#auth').style.display='none';$('#app').style.display='block';$('#account').textContent=user.name+' · Pulse';$('#logout').hidden=false;loadHistory();ask('Count events by stage')}
+$('#authToggle').onclick=()=>{signup=!signup;$('#name').hidden=!signup;$('#name').required=signup;$('#password').autocomplete=signup?'new-password':'current-password';$('#authTitle').textContent=signup?'Create account':'Sign in';$('#authSubmit').textContent=signup?'Create account':'Sign in';$('#authToggle').textContent=signup?'I already have an account':'Create an account';$('#authError').textContent=''}
+$('#authForm').onsubmit=async e=>{e.preventDefault();$('#authError').textContent='';try{let d=await api('/api/auth/'+(signup?'signup':'login'),{method:'POST',body:JSON.stringify({name:$('#name').value,email:$('#email').value,password:$('#password').value})});showApp(d.user)}catch(err){$('#authError').textContent=err.message}}
+$('#logout').onclick=async()=>{await api('/api/auth/logout',{method:'POST',body:'{}'});location.reload()}
+async function loadHistory(){try{let d=await api('/api/conversations');let h=$('#history');h.replaceChildren(new Option('New conversation',''));d.conversations.forEach(c=>h.add(new Option(c.title||'Conversation',c.id)))}catch{}}
+$('#history').onchange=async e=>{conversationId=e.target.value||null;$('#log').replaceChildren();if(!conversationId)return;try{let d=await api('/api/conversations/'+conversationId);for(let m of d.messages){let s=el($('#log'),'section');el(s,'div',m.content,m.role==='user'?'ask':'')}}catch(err){el($('#log'),'p',err.message)}}
+api('/api/auth/me').then(d=>showApp(d.user)).catch(()=>{})
 async function call(method,params={},notification=false){
-const opts={method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:notification?undefined:++seq,method,params})}
+const opts={method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream',...(conversationId&&method==='tools/call'?{'X-Conversation-ID':conversationId}:{})},body:JSON.stringify({jsonrpc:'2.0',id:notification?undefined:++seq,method,params})}
 let r=await fetch(endpoint,opts)
 if(endpoint!=='/'&&[404,405].includes(r.status)){
  endpoint='/'
@@ -163,6 +202,7 @@ try{
 await (init??=call('initialize',{protocolVersion:'2025-06-18',capabilities:{},clientInfo:{name:'web',version:'1'}}).then(()=>call('notifications/initialized',{},true)))
 let start=performance.now()
 let d=(await call('tools/call',{name:'ask_events',arguments:{question,explain:!!$('#model')?.checked}})).structuredContent
+conversationId=d.conversationId;$('#history').value=conversationId;loadHistory()
 a.textContent=''
 let l=el(a,'div','','line');el(l,'span','✦  Pulse');el(l,'small',d.route+'  ·  '+Math.round(performance.now()-start)+' ms round trip')
 el(a,'p',d.answer)
@@ -178,6 +218,5 @@ el(a,'footer','ask_events  ·  '+(d.unit||'Event keys open the full session')+' 
 scroll()
 }catch(e){init=null;a.textContent=e.message+' Try again.'}}
 for(let [name,prompt] of Object.entries({'Checkout flow':'Show the checkout funnel','Failure reasons':'Count failed payments by reason','Latency':'Average payment latency by device','Find timeouts':'Find gateway timeouts in India','Session trace':'Session 42','Daily trend':'Daily count of failed payments'}))el($('nav'),'button',name).onclick=()=>ask(prompt)
-$('form').onsubmit=e=>{e.preventDefault();ask($('#q').value);$('#q').value=''}
-ask('Count events by stage')
+$('#app form').onsubmit=e=>{e.preventDefault();ask($('#q').value);$('#q').value=''}
 </script></html>`
